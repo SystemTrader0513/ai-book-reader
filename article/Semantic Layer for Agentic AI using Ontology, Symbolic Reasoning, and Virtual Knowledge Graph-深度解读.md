@@ -1,75 +1,158 @@
 # Semantic Layer for Agentic AI using Ontology, Symbolic Reasoning, and Virtual Knowledge Graph · 深度解读
 
-**原文**　Don Simpson、Taylor Riggan、Chun Schiros，AWS Prescriptive Guidance。以提供的 PDF 为底本，下文页码对应原文目录。政策算例和工程评估是本文推演。[AWS 原文](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph.html)
+Don Simpson、Taylor Riggan、Chun Schiros，AWS Prescriptive Guidance。以用户提供的 PDF 为底本。原文示例、引用研究和本文的工程推演分别标明。 [AWS 原文](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph.html)
 
-## 1. 核心命题
+## x → f → f(x)
 
-**企业 Agent 的问答质量，取决于三个可以独立检查的环节：是否理解了业务词义，是否取齐了相关证据，是否正确应用了业务规则。** AWS 建议把这些环节做成共享语义层，由 LLM 理解自然语言和生成候选查询，由数据库计算，按需检索原文，并用形式化规则推导和校验。
+- **x｜作者在处理什么问题**　当同一个业务问题同时依赖源库数据、内部政策和跨域关系时，怎样让 Agent 选对口径、查齐证据、得出可以复核的结论？
+- **f｜作者怎样回答**　把领域本体、数据映射和业务规则做成共享语义层。模型解析意图并编排工具，虚拟知识图谱和文档检索提供证据，数据库与规则服务完成计算和判断。
+- **f(x)｜因此怎样行动**　验收一条完整业务问题时，逐项复核概念绑定、取数范围、政策适用性和推导结果。术语有两个合理解释就先澄清，证据不足就保留未知。用有明确标准答案的一组问题决定该引入哪项组件。
 
-产业背景是企业数据通常分散在库、仓、湖和文档中。「处理时长」可能被两支团队分别定义为审批时间减提交时间、结案时间减受理时间。再换一个模型，仍然需要有人决定本次采用哪个定义。同样，找到一段政策只是找到了证据候选，系统还要识别对应的产品、生效期及例外条款。原文将准确性、一致性、可解释性归为 ACE。这里的一致性尤其依赖同一口径、同一版本与同一查询范围。[原文 Summary、Introduction 与 State of the Art，第 1–8 页](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph.html)
+## 核心命题
 
-## 2. 架构里真正有用的四个问题
+**企业 Agent 的可靠性来自可执行的业务定义和可追溯的证据。** 当模型对术语的理解、源数据的对应关系和结论所依赖的规则都能独立检查，团队才有办法定位错误并修正它。
 
-| 问题 | 机制 | 产物或输出 |
-|---|---|---|
-| 业务词究竟指什么？ | 领域本体定义类、属性、关系和公理，指标库登记经过治理的计算口径 | 「理赔」「提交日期」「平均处理时长」的定义和表达式 |
-| 事实在哪里、如何取到？ | R2RML 把关系数据映射为 RDF。VKG 服务接收 SPARQL，将可映射的部分下推为 SQL，并按架构设计合并物化图结果 | 可追溯的查询绑定、聚合和来源 |
-| 哪段文档提供了依据？ | GraphRAG 先找相似片段，再沿词汇图扩展相关概念，回取原文 | 带文档和片段出处的候选证据 |
-| 已知事实能推出什么，数据满足哪些约束？ | OWL 公理和规则引擎做推导，SHACL 校验给定数据图是否满足形状 | 推导事实、约束违规报告及依据 |
+## 关键洞见
 
-从高层架构图看，数据层提供源表与文档，知识层维护本体、映射和规则，智能层辅助归纳和维护本体，编排层按问题选择工具。接口层通过 MCP 暴露工具、通过 A2A 发现或委派给其他 Agent、通过 REST 支持应用集成与管理。权限、版本和审计横跨各层。MCP/A2A 解决调用和委派，调用者的业务词义仍由共享语义资产定义。[原文 Architecture，第 14–16 页；Knowledge Layer，第 56–68 页](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/knowledge-layer.html)
+### 1. 本体要约束的是查询的含义
 
-### 虚拟图和物化图为什么同时存在
+「处理时长」可能指提交到审批，也可能指受理到结案。两种 SQL 都能成功、都能返回数字。原文将类、属性、关系和公理放进领域本体，并用 Metric Store 登记计算口径。Q&A Agent 识别出已登记指标后，查询计划可以复用其预编译表达式。于是审查者能追问两个不同的问题：这次绑定的是哪个指标？数据库是否按绑定的口径算出了正确结果？指标库只降低临场生成算法的风险，选择了错误指标时仍会答错。 [原文 Knowledge Layer](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/knowledge-layer.html)
 
-- **虚拟部分**适合已有权威源、频繁更新的结构化事实。Ontop 运用映射和轻量本体把 SPARQL 改写为源库执行的 SQL。业务用户能按领域词汇查数据，源库仍承担查询负载。[Ontop 官方文档](https://ontop-vkg.org/guide/)
-- **物化部分**适合经过审核的文档事实、跨域实体关联以及有复用价值的推导结果。原文把本体定义称为 T-Box，把实例事实称为 A-Box，建议把本体和部分实例、推导结果放在 Neptune。物化后要维护证据、刷新时效和撤回链路。[原文 Knowledge Layer，第 56–68 页](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/knowledge-layer.html)
-- **词汇图**服务于发现证据。原文在这里保留文档片段、候选实体和抽取关系。验证且对齐本体的实体和关系才进入生产语义图。提取置信度可以帮助筛选，事实仍需结合原文做核实。[原文 GraphRAG 与 Information Extraction，第 76–89 页](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/data-layer.html)
+### 2. 虚拟图把语义统一与数据搬迁拆开
 
-## 3. 跑一遍完整因果链
+在源库已有权威事实时，用 R2RML 定义表、字段和标识如何映射到 RDF，以领域词汇写 SPARQL，交给 Ontop 将支持的部分改写成源库 SQL。原文另用 Neptune 保存本体及需要长期复用的部分事实，例如经验证的文档抽取、跨域关联和推导结果。虚拟查询承担源库负载与时延，物化则引入刷新和撤回的成本。跨域联接是否准确，首先取决于实体 ID 是否能对齐。 [原文 Knowledge Layer](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/knowledge-layer.html) · [Ontop 官方文档](https://ontop-vkg.org/guide/)
 
-下面用虚构政策和数字演示。问题是「华东区上月已审批理赔平均处理几天？是否超过承诺？」
+### 3. 文档相关性与业务事实需要两次判断
 
-1. **识别意图和消歧。** 将「处理几天」匹配到已登记的指标，解析上月以审批日期为准。若「华东区」可以指客户所在地或理赔处理机构，先澄清。若有工作日和自然日两套指标，同样要先选定口径。
-2. **查结构化事实。** 将受治理的指标表达式放进查询，按本体属性连接提交日期、审批日期及地区，映射到源库计算。假设同一口径下查得 100 件、平均 6.2 个自然日。
-3. **查政策证据。** GraphRAG 搜索政策，沿产品和地区关联找到相关段落。假设文档明确规定这批案件适用「月度平均最多 5 个自然日」，并能定位到生效版本及条款。
-4. **做规则判断。** 只有在地区、产品、时间和单位都匹配后，才能得出平均值超出承诺 1.2 天。如果政策约束的是「每笔 5 天」，就需要用逐笔数据统计超时件数。如果无法确认条款适用范围，保留数值并把合规判断标为待核实。
-5. **让结果可复核。** 记录指标版本、查询范围、样本量、源数据时点、政策版本与段落，以及实际触发的规则。用同一输入复算能检验计算链，业务人员核对定义与条款能检验语义链。
+GraphRAG 先用向量检索找到可能相关的片段，再沿词汇图找关联实体和材料，并回取原文。这个流程提高发现证据的机会。词汇图可以保留未经验证的候选关系，生产语义图接受经过校验、对齐本体的事实。分开处理的理由是，同一句「理赔须复核」可能出现在现行政策、过期政策和访谈记录里，三者的文本相关性可以相近，约束力却不同。 [原文 Data Layer](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/data-layer.html)
 
-原文 Q&A Agent 的工具顺序与此对应。入口是 `ask`，内部可以按需调用 `intent_classification`、`generate_queries`、`execute_queries`、`graphrag_search` 和 `reasoning`。结构化事实、文档证据和推导按问题组合，已登记的指标可以直接复用计算表达式。[原文 Tool Catalog，第 17–28 页；Question & Answer Agent，第 94–102 页](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/orchestration-layer.html)
+### 4. 推导、校验与授权分别回答不同的问题
 
-## 4. 建知识与用知识是两条生命周期
+OWL 或规则引擎问「按给定公理和已知事实能推出什么」。SHACL 问「这个数据图是否满足规定的形状」。例如缺少审批日期时，SHACL 可以报告必填约束违规，OWL 的开放世界语义允许审批情况仍然未知。即使规则确实推出「需要复核」，是否能更改案件状态还取决于调用者权限和工作流。审计应保留输入事实与规则版本，写回推导结果后还要考虑事实或规则变化时怎样撤回。 [W3C OWL 2 Primer](https://www.w3.org/TR/owl2-primer/) · [W3C SHACL](https://www.w3.org/TR/shacl/)
 
-**建知识。** 原文把目录中的表、字段与血缘，业务词汇表、参考本体、样本以及 LLM 的候选概念结合起来，产生本体、公理、映射和校验约束草案。发布前由领域专家核定词义，测试真实源表映射，并运行一致性与约束检查。这里的审批同时控制业务定义和技术兼容性。举例，客户表的「客户」可能只包括活跃账户，另一系统则包括历史注销账户，字段同名也可能导致错误合并。[原文 Ontology Induction，第 48–55 页](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/intelligence-layer.html)
+### 一次问答的证据路径
 
-**用知识。** 原文描述了两种时间尺度。请求时对本次查出的子图做按需推理，适合需要结合源库事实的判断。图发生变动时触发连续推理，把可复用的结论写回。原文用 Neptune Streams、Lambda 和 SNS 组织后者。实现时要明确哪些源库变动会触发刷新，因为图数据库的变更流观察的是图写入。还需验证删除或规则更新能撤销受影响结论，并防止推导写回反复触发同一任务。[原文 Event-Driven Architecture 与 Symbolic Reasoning，第 62–68 页](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/knowledge-layer.html)
+```mermaid
+flowchart LR
+    A["自然语言问题"] --> B["识别意图，绑定业务术语"]
+    B --> C["VKG：查询源库与物化图"]
+    B --> D["GraphRAG：检索政策原文"]
+    C --> E["核对口径、条款适用性与输入完整性"]
+    D --> E
+    E --> F["按规则推导，或保留未知"]
+    F --> G["回答并提供证据与版本"]
+```
 
-## 5. 证据支持到哪里，哪些地方要另行验收
+原文的 Q&A Agent 按意图选择路径。MCP 暴露查询、检索和推理工具，A2A 用于 Agent 间发现或委派。图中两条证据路径适用于需要同时核对数字和政策的问题。 [原文 Orchestration Layer](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/orchestration-layer.html)
 
-| 文章主张或容易产生的理解 | 证据与验收边界 |
+## 实践指引
+
+以下是依据原文架构所作的工程推演，政策与数字均为虚构。
+
+**用「华东区上月已审批理赔平均处理几天？超过承诺了吗？」做验收。** 先让业务负责人回答「华东」按客户地址还是处理机构划分，「上月」按哪个日期筛选。登记处理时长的起止字段和单位。假设按审批月份、处理机构和自然日查得 100 件，平均 6.2 天。政策若规定**月均**最多 5 天，可判定月均超出 1.2 天。若规定**每笔**最多 5 天，需要查逐笔时长才能计算超时件数。如果政策版本或适用范围待定，可以先报告业务统计，保留政策判断。验收记录应能复算 6.2，也能解释为何这条政策适用于这 100 件。
+
+**用错误类型决定加哪项能力。** 以固定指标查询和普通文档检索为基线。重复出错的是字段与业务词对应关系，就测本体映射。漏掉跨文档例外条款，就测图扩展对证据召回的增益。相同事实被反复作出不同判断，就把适用范围、缺失数据和规则版本写入可测试的判定流程。对同一组问题同时比较答案正确率、证据完整性、错误拒答、延迟和每问成本。
+
+**把语义发布当作一次会改变结果的变更。** 原文建议从数据目录、术语和样本归纳出候选本体与映射，进入草案，再由业务专家评审、用查询验证映射，然后发布。可以用同一批问题测试旧口径与新口径，记录差异和批准人。若推导结果已物化，还要验证上游事实删除或规则更新后，过期结论能被撤回。
+
+## 例子列表
+
+| 来源与例子 | 支撑位置 |
 |---|---|
-| 本体提高问答准确性 | 指南引用的研究在一个保险企业 SQL 基准上，报告 GPT-4 零样本直接查 SQL 的正确率为 16%，知识图谱表示为 54%。后续研究在同一基准考察本体检查及查询修复。将这些数字用于其他领域、模型或完整 AWS 架构，需要各自复测。 |
-| 一个 SPARQL 可以查不同源 | Ontop 官方能力是针对关系源进行查询改写，支持 RDFS 与 OWL 2 QL。指南中的 Neptune 与异构源统一规划、权限透传及结果合并属于 VKG 服务整体职责。验收要覆盖跨源实体 ID、查询下推、部分失败、数据时间点和延迟。 |
-| 规则通过即可视为事实正确 | OWL 的开放世界假设允许事实未知。例如，缺少审批日期无法仅凭 OWL 推出未审批。SHACL 可在指定数据图上报告必填字段缺失。推理或校验的成立范围依赖输入数据与规则，数据真实性需走来源和业务核验。 |
-| 推理拿到新三元组就能写回 | 原文事件流程把 `CONSTRUCT` 与写入举例放在一起。标准 SPARQL `CONSTRUCT` 产生结果图，写回需独立的、有授权的 SPARQL Update 或应用写入。Ontop 官方 FAQ 将其定义为只读系统。 |
-| 文档引用足以审计结论 | 引用证明证据出处。重演聚合或推导还需要存档查询、口径与规则版本、关联事实和数据时间点。来源权限也要覆盖检索、联邦执行以及结果合并，尤其应测试返回计数或推导关系时的权限边界。 |
+| 原文的 `ProcessingTime` 以提交到审批的天数作均值，登记为可复用指标。 | **f**。展示业务词如何绑定到固定计算。 |
+| 原文用 `claim_amount` 映射到 `claimAmount` 说明 R2RML 属性映射。 | **f**。展示领域属性如何落到源字段。 |
+| 原文的推理工具示例用「理赔金额大于 5,000」推导「需要复核」。 | **f**。展示结论如何连到输入和规则。 |
+| 原文设计了从目录和样本生成本体草案，经评审后才发布的流程。 | **f(x)**。说明业务口径如何进入生产。 |
+| 指南引用的研究链中，保险 SQL 基准报告 GPT-4 零样本直接查询的正确率为 16%，知识图谱表示为 54%。 | **x / f**。展示特定任务中语义表示与问答质量的关联，完整架构的端到端收益需要另测。 |
 
-[保险问答基准](https://arxiv.org/abs/2311.07509) · [本体查询检查论文](https://arxiv.org/abs/2405.11706) · [Ontop 官方文档](https://ontop-vkg.org/guide/) · [Ontop FAQ](https://ontop-vkg.org/guide/troubleshooting/faq.html) · [W3C OWL 2 Primer](https://www.w3.org/TR/owl2-primer/) · [W3C SHACL](https://www.w3.org/TR/shacl/) · [W3C SPARQL 查询规范](https://www.w3.org/TR/sparql11-query/)
+[原文工具示例与架构](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph.html) · [保险问答基准](https://arxiv.org/abs/2311.07509) · [后续本体查询检查研究](https://arxiv.org/abs/2405.11706)
 
-## 6. 怎样判断哪些组件值得引入
+## 结论列表
 
-以下是基于架构的工程推演。首先用同一批业务问题做对照，包括明确指标、歧义术语、跨源组合、政策例外和权限受限问题。以「现有的 SQL／BI 指标查询 + 文档检索」做基线，再逐步加入本体映射、GraphRAG 和规则，逐级比较答案正确率、缺证据时的处理、证据定位、P95 延迟和每问成本。对高影响错误单独记录，比如政策时效误判、把源超时当零结果，以及推导事实撤回后仍被引用。
+1. 一个查询可以在语法和算术上都正确，业务含义仍然错。
+2. 本体和指标库让口径可复用，映射让口径可执行。
+3. 源库事实适合按需访问，值得复用的推导结果可以物化。物化必须有刷新与撤回机制。
+4. 检索相关文本、验证数据约束、推导业务判断是三个需要分别验收的步骤。
+5. 审计需要把答案连回数据时点、查询范围、政策版本和规则执行记录。
+6. 要衡量语义层的增益，必须在同一任务集上与已有查询和检索能力逐项比较。
 
-- **指标口径频繁漂移**时，先测共享指标定义能否解决问题。对高度结构化的单域问答，指标库加受控 SQL 可以验证价值。
-- **业务概念横跨多个源，底层结构经常变化**时，测本体映射能否降低重复接入和查询维护。跨源关联若缺少稳定实体标识，优先验证数据能否可靠对齐。
-- **答案依赖多份文件或对象关系**时，用普通向量 RAG 作对照，测图扩展是否提高有效证据召回，同时观察它带来的噪声和延迟。
-- **有必须重复执行、可明确表述的规则**时，再测符号推理或约束引擎。先覆盖边界输入、缺事实和规则版本切换，再考虑连续推理和派生事实物化。
+## Q-A 问答链
 
-## 7. 读完能回答的四个问题
+### Q-A 问题结构图
 
-**本体和知识图谱的关系？** 本体定义允许表达的概念、关系和部分逻辑语义。知识图谱承载具体事实，也可以包含或引用本体。例如「理赔由机构处理」定义关系，「案件 C123 由机构 A 处理」是实例断言。
+```mermaid
+flowchart LR
+    Q1["Q1：查到了数据为何还会答错？"]
+    Q2["Q2：怎么把业务口径固化？"]
+    Q3["Q3：统一口径一定要搬数据吗？"]
+    Q4["Q4：查到条款为何还不能下结论？"]
+    Q5["Q5：规则通过后还要验什么？"]
+    Q6["Q6：何时值得上整套架构？"]
+    Q1 -->|"追问含义如何约束"| Q2
+    Q2 -->|"落实到源数据"| Q3
+    Q2 -->|"核实政策适用范围"| Q4
+    Q3 -->|"汇入结构化证据"| Q5
+    Q4 -->|"汇入规则与文档证据"| Q5
+    Q5 -->|"检验各环节的收益"| Q6
+```
 
-**VKG 和 GraphRAG 是否都在查同一种图？** VKG 以本体和映射为依据执行结构化查询。GraphRAG 用向量相似度与图遍历寻找文档证据。前者适合精确筛选与聚合，后者适合定位条款和补充上下文。
+### Q1：查到了数据为何还会答错？
 
-**部署了本体后，Agent 哪一步仍会错？** 把「华东区」绑定到了错误属性，查询依然可能执行成功，规则也可能对这批错选数据给出正确推论。意图消歧、语义查询检查和业务答案验收需要各自覆盖。
+- **结论**　查询成功只能说明系统查到了所请求的内容，业务正确性还取决于它选了什么含义。
+- **形式化**　问题词义 → 查询范围 → 计算结果。
+- **论证**　① 同一短语可以指不同的业务对象。② 每种解释都可能生成可执行查询。③ 只有解释与用户意图一致，结果才回答了原问题。
+- **边界**　领域只有一个已确认口径且调用显式绑定时，词义歧义的影响较小。
 
-**这篇文章最适合怎么读？** 先读知识层和 Q&A Agent 两节，看一次请求如何抵达数据与规则，再读本体归纳和治理，理解定义如何进入生产。技术选型章节可按实际数据形态和查询负载查阅。
+**Q1 → Q2**　既然数据库可以正确执行错误口径，就要解决谁定义口径，以及问答如何复用它。
+
+### Q2：怎么把业务口径固化？
+
+- **结论**　本体登记业务概念，指标库登记计算定义，Agent 根据已确定的含义绑定它们。
+- **形式化**　领域概念 + 计算定义 → 可复用查询语义。
+- **论证**　① 用类和属性表达理赔、机构与时间。② 定义平均处理时长的字段和单位。③ 查询计划复用表达式，让各调用共享同一版本。
+- **边界**　当同一个名称对应多套有效口径，仍要通过上下文或用户确认选定版本。
+
+**Q2 → Q3**　业务定义已经明确，下一步要确定它如何在现有源库上执行。
+
+**Q2 → Q4**　共享口径能固定统计含义。政策是否约束该指标，仍需另查生效条款。
+
+### Q3：统一口径一定要搬数据吗？
+
+- **结论**　关系源里的权威事实可以通过虚拟知识图谱以统一术语查询。
+- **形式化**　领域 SPARQL + 源映射 → SQL 下推 → 查询绑定。
+- **论证**　① 本体定义查询可使用的类和属性。② R2RML 将它们关联到源数据。③ Ontop 改写关系源查询，由源数据库执行。架构中的联邦服务还需负责合并物化图与不同数据源的结果。
+- **边界**　源表覆盖、跨源实体标识、授权和新鲜度决定了结果可用范围，跨源延迟也需要实测。
+
+**Q3 → Q5**　查询拿到了事实，规则执行前仍需确认数据范围和时点足以支撑当前判断。
+
+### Q4：查到条款为何还不能下结论？
+
+- **结论**　条款只有在版本、生效期和对象范围匹配时，才能作为判断依据。
+- **形式化**　相关段落 + 适用范围匹配 → 可用政策证据。
+- **论证**　① GraphRAG 找到语义相关片段。② 同类政策可能适用于不同产品或地区。③ 将适用条件与查询事实核对后，才能选择规则。
+- **边界**　条款冲突、例外缺失或版本不明时，政策结论需要保留未知或交由责任人判断。
+
+**Q4 → Q5**　确认条款适用以后，还要验证规则收到的事实是否齐全，以及得到的结论覆盖了哪里。
+
+### Q5：规则通过后还要验什么？
+
+- **结论**　规则结果需要回溯到输入事实、规则版本和执行范围。
+- **形式化**　可复核判断 = 输入范围 + 规则版本 + 结果依据。
+- **论证**　① SHACL 可以报告输入图的约束违规。② 规则引擎按已知事实求推导。③ 复核者再检查事实来源、条款版本和模型最终表述是否一致。
+- **边界**　缺少事实时，不能用开放世界下的未知直接推断事件未发生。推导成立后，如涉及执行动作，仍要经过授权。
+
+**Q5 → Q6**　问答已经可以分环节复核，就能判断哪个环节的错误和成本最值得用新增组件解决。
+
+### Q6：何时值得上整套架构？
+
+- **结论**　当跨源口径、文档取证和规则判断同时形成可测的瓶颈时，才有依据引入更多组件。
+- **形式化**　有标准答案的任务集 → 分组件对照 → 评估维护成本。
+- **论证**　① 先量出现有指标查询与文档检索的错误分布。② 逐个加入映射、图扩展和规则。③ 对照准确率、证据覆盖、响应时间和维护负担，决定采用范围。
+- **边界**　单域问题若已有可信指标服务和明确条款，轻量编排可能已覆盖需求。指南未给出适用于所有团队的成本收益阈值。
+
+## 局限与盲区
+
+- **实验依据和部署结果之间有差距。** 引用的保险基准比较了特定模型、提示和数据表示。它支持在类似业务问题中测试语义表示，完整 AWS 架构的增量收益需要端到端评估。 [原始基准](https://arxiv.org/abs/2311.07509)
+- **统一入口背后仍有联邦复杂度。** Ontop 官方能力覆盖关系源的 SPARQL 到 SQL 改写，利用 RDFS 与 OWL 2 QL 等轻量语义。原文的 VKG 服务还需要协调 Neptune、其他源与权限。应验证实体归一、联接下推、部分失败及跨源时间点差异。 [Ontop 官方文档](https://ontop-vkg.org/guide/)
+- **推导结果的写入语义要区分清楚。** 原文在事件流程中把 `CONSTRUCT` 与数据变更操作相邻描述。标准 `CONSTRUCT` 返回结果图，持久化还需具有写权限的更新操作。Ontop 的官方 FAQ 将其定义为只读系统。 [W3C SPARQL 查询规范](https://www.w3.org/TR/sparql11-query/) · [Ontop FAQ](https://ontop-vkg.org/guide/troubleshooting/faq.html)
+- **持续推理取决于变更覆盖。** 原文从 Neptune Streams 触发图上的校验与推导。虚拟源里的独立写入还需要其他机制触发重算。物化事实需要防止重复消费、推导写回循环和过期推导残留。 [原文 Knowledge Layer](https://docs.aws.amazon.com/prescriptive-guidance/latest/semantic-layer-agentic-ai-ontology-reasoning-virtual-knowledge-graph/knowledge-layer.html)
